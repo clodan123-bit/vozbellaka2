@@ -38,12 +38,16 @@ void VozProcessor::prepareToPlay (double sr, int samplesPerBlock)
     juce::dsp::ProcessSpec spec { sr, static_cast<juce::uint32> (samplesPerBlock), 2 };
     preampGain.prepare (spec);
     outputGain.prepare (spec);
-    lowShelf.prepare (spec);
-    midPeak.prepare (spec);
-    highShelf.prepare (spec);
     compressor.prepare (spec);
     compressor.setAttack (10.f);
     compressor.setRelease (120.f);
+
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        lowFilter[ch].reset();
+        midFilter[ch].reset();
+        highFilter[ch].reset();
+    }
 
     reverb.setSampleRate (sr);
     wetBuffer.setSize (2, samplesPerBlock, false, true, false);
@@ -82,23 +86,34 @@ void VozProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
 
     preampGain.setGainDecibels (preDb);
     outputGain.setGainDecibels (outDb);
-
-    *lowShelf.state  = *juce::dsp::IIR::Coefficients<float>::makeLowShelf  (sampleRate, 120.0,  0.707, juce::Decibels::decibelsToGain (lowDb));
-    *midPeak.state   = *juce::dsp::IIR::Coefficients<float>::makePeakFilter (sampleRate, 1500.0, 1.0,   juce::Decibels::decibelsToGain (midDb));
-    *highShelf.state = *juce::dsp::IIR::Coefficients<float>::makeHighShelf (sampleRate, 6000.0, 0.707, juce::Decibels::decibelsToGain (highDb));
-
     compressor.setThreshold (thrDb);
     compressor.setRatio (ratio);
 
+    const float lowGain  = juce::Decibels::decibelsToGain (lowDb);
+    const float midGain  = juce::Decibels::decibelsToGain (midDb);
+    const float highGain = juce::Decibels::decibelsToGain (highDb);
+
+    // Preamp
     auto block = juce::dsp::AudioBlock<float> (buffer).getSubsetChannelBlock (0, (size_t) numChannels);
     juce::dsp::ProcessContextReplacing<float> ctx (block);
-
     preampGain.process (ctx);
-    lowShelf.process (ctx);
-    midPeak.process (ctx);
-    highShelf.process (ctx);
+
+    // EQ (filtros IIR por canal)
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        lowFilter[ch].setCoefficients (juce::IIRCoefficients::makeLowShelf  (sampleRate, 120.0,  0.707, lowGain));
+        midFilter[ch].setCoefficients (juce::IIRCoefficients::makePeakFilter (sampleRate, 1500.0, 1.0,   midGain));
+        highFilter[ch].setCoefficients (juce::IIRCoefficients::makeHighShelf (sampleRate, 6000.0, 0.707, highGain));
+
+        lowFilter[ch].processSamples  (buffer.getWritePointer (ch), numSamples);
+        midFilter[ch].processSamples  (buffer.getWritePointer (ch), numSamples);
+        highFilter[ch].processSamples (buffer.getWritePointer (ch), numSamples);
+    }
+
+    // Compresor
     compressor.process (ctx);
 
+    // Space (reverb en paralelo)
     if (spaceMix > 0.f)
     {
         if (wetBuffer.getNumSamples() < numSamples)
@@ -123,6 +138,7 @@ void VozProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
         }
     }
 
+    // Delay (con feedback y mezcla)
     {
         const int bufLen = delayBuffer.getNumSamples();
         const int delaySamples = juce::jlimit (1, bufLen - 1, static_cast<int> (delayMs * 0.001 * sampleRate));
@@ -144,6 +160,7 @@ void VozProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
         }
     }
 
+    // Salida
     outputGain.process (ctx);
 }
 
