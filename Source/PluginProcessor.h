@@ -37,9 +37,11 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
     juce::dsp::Gain<float> preampGain, outputGain;
-    juce::dsp::IIR::Filter<float> lowShelf, midPeak, highShelf;
     juce::dsp::Compressor<float> compressor;
     juce::Reverb reverb;
+
+    // Filtros del EQ: uno por canal y por banda
+    juce::IIRFilter lowFilter[2], midFilter[2], highFilter[2];
 
     juce::AudioBuffer<float> wetBuffer;
     juce::AudioBuffer<float> delayBuffer;
